@@ -2,7 +2,7 @@
 dist/
 
 # Local builds
-/taramatic
+/taracompose
 
 # IDE specific files
 .vscode/

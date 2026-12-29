@@ -8,7 +8,7 @@ import (
 )
 
 func TestParsePsReadsOneObjectPerLine(t *testing.T) {
-	out := []byte(`{"Service":"prometheus","Labels":"com.docker.compose.project=demo,com.taradix.taramatic.config-hash=abc"}
+	out := []byte(`{"Service":"prometheus","Labels":"com.docker.compose.project=demo,com.taradix.taracompose.config-hash=abc"}
 {"Service":"nginx","Labels":"com.docker.compose.project=demo"}
 `)
 	got, err := parsePs(out)
@@ -22,7 +22,7 @@ func TestParsePsReadsOneObjectPerLine(t *testing.T) {
 }
 
 func TestParsePsReadsAnArray(t *testing.T) {
-	out := []byte(`[{"Service":"prometheus","Labels":"com.taradix.taramatic.config-hash=abc"}]`)
+	out := []byte(`[{"Service":"prometheus","Labels":"com.taradix.taracompose.config-hash=abc"}]`)
 	got, err := parsePs(out)
 	if err != nil {
 		t.Fatal(err)

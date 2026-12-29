@@ -138,7 +138,7 @@ func pruneImages(ctx context.Context, dir string, images []string, now time.Time
 		return err
 	}
 	if err := run(ctx, dir, [][]string{append([]string{"image", "rm"}, stale...)}); err != nil {
-		fmt.Fprintf(os.Stderr, "taramatic: some images were not removed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "taracompose: some images were not removed: %v\n", err)
 	}
 	return nil
 }

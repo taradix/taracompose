@@ -1,9 +1,9 @@
-// Command taramatic deploys a docker compose project, recreating only the
-// services whose config files changed.
+// Command taracompose runs docker compose with the taradix deploy policy.
 //
 // It fingerprints the git-tracked files each service mounts and labels the
 // service with that fingerprint, so docker compose up recreates exactly the
 // services whose files changed, besides those whose image or definition did.
+// It also sets IMAGE_TAG to the checked-out commit, the tag CI gave its images.
 package main
 
 import (
@@ -12,20 +12,24 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
+
+	"github.com/compose-spec/compose-go/v2/types"
 )
 
 // version is set at build time by GoReleaser.
 var version = "dev"
 
 const usage = `Usage:
-  taramatic plan                      List the services a deploy would recreate because their files changed.
-  taramatic deploy [up flags...]      Pull, run docker compose up with each service's fingerprint,
-                                      remove the project's unused images older than a week, and list the services.
-  taramatic undeploy [down flags...]  Run docker compose down.
-  taramatic version                   Print the version.
+  taracompose plan                List the services up would recreate because their files changed.
+  taracompose up [up flags...]    Pull, run docker compose up with each service's fingerprint,
+                                  remove the project's unused images older than a week, and list the services.
+  taracompose version             Print the version.
+  taracompose <command> [args...] Run any other docker compose command, with each service's fingerprint.
 
-Run it in the project directory. It reads COMPOSE_FILE and .env like docker compose.
+Run it in the project directory. It reads COMPOSE_FILE and .env like docker compose,
+and sets IMAGE_TAG to the checked-out commit unless the environment sets it.
 `
 
 func main() {
@@ -38,17 +42,14 @@ func main() {
 	switch os.Args[1] {
 	case "plan":
 		err = runPlan(context.Background())
-	case "deploy":
-		err = runDeploy(context.Background(), os.Args[2:])
-	case "undeploy":
-		err = runUndeploy(context.Background(), os.Args[2:])
+	case "up":
+		err = runUp(context.Background(), os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
-		fmt.Fprintf(os.Stderr, "taramatic: unknown command %q\n\n%s", os.Args[1], usage)
-		os.Exit(2)
+		err = runCompose(context.Background(), os.Args[1:])
 	}
 
 	var exitErr *exec.ExitError
@@ -57,17 +58,55 @@ func main() {
 		os.Exit(exitErr.ExitCode())
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "taramatic: %v\n", err)
+		fmt.Fprintf(os.Stderr, "taracompose: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func runPlan(ctx context.Context) error {
+// open sets IMAGE_TAG and loads the project in the working directory.
+func open(ctx context.Context) (string, *types.Project, []string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
-		return err
+		return "", nil, nil, err
+	}
+	if err := setImageTag(dir); err != nil {
+		return "", nil, nil, err
 	}
 	project, files, err := loadProject(ctx, dir)
+	return dir, project, files, err
+}
+
+// setImageTag sets IMAGE_TAG to the commit checked out in dir, unless the
+// environment already sets it.
+func setImageTag(dir string) error {
+	if _, ok := os.LookupEnv("IMAGE_TAG"); ok {
+		return nil
+	}
+	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("git rev-parse HEAD: %w", err)
+	}
+	return os.Setenv("IMAGE_TAG", strings.TrimSpace(string(out)))
+}
+
+// withOverride writes the fingerprint override of the project, and returns
+// the compose files with it last, and a function that removes it.
+func withOverride(project *types.Project, files []string) ([]string, func(), error) {
+	hashes, err := fingerprints(project)
+	if err != nil {
+		return nil, nil, err
+	}
+	override, err := writeOverride(hashes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(files, override), func() { os.Remove(override) }, nil
+}
+
+func runPlan(ctx context.Context) error {
+	dir, project, files, err := open(ctx)
 	if err != nil {
 		return err
 	}
@@ -90,26 +129,18 @@ func runPlan(ctx context.Context) error {
 	return nil
 }
 
-func runDeploy(ctx context.Context, upArgs []string) error {
-	dir, err := os.Getwd()
+func runUp(ctx context.Context, upArgs []string) error {
+	dir, project, files, err := open(ctx)
 	if err != nil {
 		return err
 	}
-	project, files, err := loadProject(ctx, dir)
+	labelled, remove, err := withOverride(project, files)
 	if err != nil {
 		return err
 	}
-	hashes, err := fingerprints(project)
-	if err != nil {
-		return err
-	}
-	override, err := writeOverride(hashes)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(override)
+	defer remove()
 
-	if err := run(ctx, dir, deploySteps(files, override, upArgs)); err != nil {
+	if err := run(ctx, dir, upSteps(files, labelled, upArgs)); err != nil {
 		return err
 	}
 	if err := pruneImages(ctx, dir, projectImages(project), time.Now()); err != nil {
@@ -118,24 +149,27 @@ func runDeploy(ctx context.Context, upArgs []string) error {
 	return run(ctx, dir, [][]string{composeArgs(files, "ps")})
 }
 
-// deploySteps returns the docker commands that pull and start the project.
-func deploySteps(files []string, override string, upArgs []string) [][]string {
+// upSteps returns the docker commands that pull and start the project.
+func upSteps(files, labelled, upArgs []string) [][]string {
 	return [][]string{
 		composeArgs(files, "pull", "--quiet"),
-		composeArgs(append(files, override), append([]string{"up"}, upArgs...)...),
+		composeArgs(labelled, append([]string{"up"}, upArgs...)...),
 	}
 }
 
-func runUndeploy(ctx context.Context, downArgs []string) error {
-	dir, err := os.Getwd()
+// runCompose runs a docker compose command with the fingerprints, so
+// commands that create containers, like run, label them as up does.
+func runCompose(ctx context.Context, args []string) error {
+	dir, project, files, err := open(ctx)
 	if err != nil {
 		return err
 	}
-	_, files, err := loadProject(ctx, dir)
+	labelled, remove, err := withOverride(project, files)
 	if err != nil {
 		return err
 	}
-	return run(ctx, dir, [][]string{composeArgs(files, append([]string{"down"}, downArgs...)...)})
+	defer remove()
+	return run(ctx, dir, [][]string{composeArgs(labelled, args...)})
 }
 
 // run runs each docker command in dir, and stops at the first that fails.

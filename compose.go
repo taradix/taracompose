@@ -14,7 +14,7 @@ import (
 // hashLabel is the label that carries a service's fingerprint. Compose
 // recreates a container whenever its service definition changes, labels
 // included, so a new fingerprint means a recreate.
-const hashLabel = "com.taradix.taramatic.config-hash"
+const hashLabel = "com.taradix.taracompose.config-hash"
 
 // writeOverride writes a compose file that labels each service with its
 // fingerprint, and returns its path. JSON is valid YAML, so compose reads it.
@@ -27,7 +27,7 @@ func writeOverride(hashes map[string]string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	file, err := os.CreateTemp("", "taramatic-*.json")
+	file, err := os.CreateTemp("", "taracompose-*.json")
 	if err != nil {
 		return "", err
 	}
