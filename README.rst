@@ -1,15 +1,17 @@
-TaraMatic
-=========
+TaraCompose
+===========
 
-.. image:: https://github.com/taradix/taramatic/actions/workflows/test.yml/badge.svg
-   :target: https://github.com/taradix/taramatic/actions/workflows/test.yml
+.. image:: https://github.com/taradix/taracompose/actions/workflows/test.yml/badge.svg
+   :target: https://github.com/taradix/taracompose/actions/workflows/test.yml
    :alt: Test
 
-Deploys docker compose projects, recreating only the services whose config files changed.
+Runs docker compose with the taradix deploy policy: it recreates the services
+whose config files changed, and runs the images CI built for the checked-out
+commit.
 
 ``docker compose up`` recreates a container when its image or service
 definition changes, but not when a file it mounts does. So a change to only
-``prometheus.yml`` or an nginx config never loads. TaraMatic fingerprints the
+``prometheus.yml`` or an nginx config never loads. TaraCompose fingerprints the
 files each service mounts and labels the service with that fingerprint. A
 changed file changes the label, so ``docker compose up`` recreates exactly that
 service.
@@ -22,28 +24,37 @@ way docker compose does.
 
 .. code-block:: text
 
-    > taramatic plan
+    > taracompose plan
     prometheus: files changed
 
-    > taramatic deploy --detach --remove-orphans --wait --no-build
+    > taracompose up --detach --remove-orphans --wait --no-build
 
-    > taramatic undeploy
+    > taracompose run --rm api alembic downgrade -1
 
-``plan`` lists the services a deploy would recreate because of their files.
+    > taracompose down
+
+``plan`` lists the services ``up`` would recreate because of their files.
 Services whose image or definition changed are recreated too, by docker
 compose itself, but ``plan`` doesn't list those.
 
-``deploy`` pulls the images, runs ``docker compose up`` with the given flags
-and the fingerprints, removes the project's old images, and lists the
-project's services. It stops at the first step that fails, except removing
-images: a failure there is reported without failing the deploy.
+``up`` pulls the images, runs ``docker compose up`` with the given flags and
+the fingerprints, removes the project's old images, and lists the project's
+services. It stops at the first step that fails, except removing images: a
+failure there is reported without failing ``up``.
 
 An old image is one in a repository the project's services use, such as
 ``nginx``, that no service names and that was created more than a week ago.
 Docker refuses to remove an image a container uses, so another project's
 running containers keep theirs.
 
-``undeploy`` runs ``docker compose down`` with the given flags.
+Any other command, like ``down``, ``run``, ``ps`` or ``logs``, runs as
+``docker compose`` with the same arguments and the fingerprints, so a container
+it creates is labelled as ``up`` would label it. ``version`` prints
+TaraCompose's version; ``docker compose version`` prints docker compose's.
+
+Every command sets ``IMAGE_TAG`` to the checked-out commit, the tag CI gives
+the images it builds, unless the environment sets it. Set ``IMAGE_TAG=dev`` to
+use images built locally.
 
 What counts as a config file
 ----------------------------
@@ -59,37 +70,40 @@ submodules, like ``taracert``'s scripts.
 - **Named volumes are skipped**: they hold data, not config.
 
 The fingerprint is a SHA-256 of each file's path and contents, in the
-``com.taradix.taramatic.config-hash`` label.
+``com.taradix.taracompose.config-hash`` label.
 
-The first deploy with TaraMatic adds the label to every service that mounts
+The first ``up`` with TaraCompose adds the label to every service that mounts
 files, so it recreates them all once.
 
 In a project
 ------------
 
 Download a pinned release in the project's ``Makefile``, and deploy with it.
-Set ``TARAMATIC_VERSION`` to the latest of the `releases
-<https://github.com/taradix/taramatic/releases>`_; Renovate keeps it current
-from there.
+Set ``TARACOMPOSE_VERSION`` to the latest of the `releases
+<https://github.com/taradix/taracompose/releases>`_; Renovate keeps it current
+from there. ``.bin/taracompose`` links to the pinned binary, so you can run it
+by hand on a host.
 
 .. code-block:: make
 
-    # renovate: datasource=github-releases depName=taradix/taramatic
-    TARAMATIC_VERSION := vX.Y.Z
-    TARAMATIC := .bin/taramatic-$(TARAMATIC_VERSION)
+    # renovate: datasource=github-releases depName=taradix/taracompose
+    TARACOMPOSE_VERSION := vX.Y.Z
+    TARACOMPOSE := .bin/taracompose-$(TARACOMPOSE_VERSION)
 
-    $(TARAMATIC):
+    $(TARACOMPOSE):
     	@mkdir -p .bin
-    	@curl -sSfL https://github.com/taradix/taramatic/releases/download/$(TARAMATIC_VERSION)/taramatic_linux_$$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz | tar -xz -C .bin taramatic
-    	@mv .bin/taramatic $@
+    	@rm -f .bin/taracompose*
+    	@curl -sSfL https://github.com/taradix/taracompose/releases/download/$(TARACOMPOSE_VERSION)/taracompose_linux_$$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz | tar -xz -C .bin taracompose
+    	@mv .bin/taracompose $@
+    	@ln -s $(notdir $@) .bin/taracompose
 
-    deploy: $(TARAMATIC)
-    	@$(TARAMATIC) deploy --detach --remove-orphans --wait --no-build
+    deploy: $(TARACOMPOSE)
+    	@$(TARACOMPOSE) up --detach --remove-orphans --wait --no-build
 
-    undeploy: $(TARAMATIC)
-    	@$(TARAMATIC) undeploy
+    undeploy: $(TARACOMPOSE)
+    	@$(TARACOMPOSE) down
 
-Add ``.bin/`` to ``.gitignore``. For Renovate to bump ``TARAMATIC_VERSION``,
+Add ``.bin/`` to ``.gitignore``. For Renovate to bump ``TARACOMPOSE_VERSION``,
 add a custom manager to ``.github/renovate.json``. The taradix repositories
 get it from the ``github>taradix/.github`` preset:
 
@@ -97,7 +111,7 @@ get it from the ``github>taradix/.github`` preset:
 
     {
       "customType": "regex",
-      "description": "Update TARAMATIC_VERSION in the Makefile",
+      "description": "Update TARACOMPOSE_VERSION in the Makefile",
       "managerFilePatterns": ["/(^|/)Makefile$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\S+_VERSION := (?<currentValue>\\S+)"

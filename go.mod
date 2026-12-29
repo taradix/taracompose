@@ -1,4 +1,4 @@
-module github.com/taradix/taramatic
+module github.com/taradix/taracompose
 
 go 1.27.4
 
