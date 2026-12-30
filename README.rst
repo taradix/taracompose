@@ -20,7 +20,8 @@ Usage
 -----
 
 Run it in the project directory. It reads ``COMPOSE_FILE`` and ``.env`` the
-way docker compose does.
+way docker compose does. Like ssh with a private key, it refuses a ``.env``
+that others than its owner can read or write: run ``chmod 600 .env``.
 
 .. code-block:: text
 

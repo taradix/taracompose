@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -42,5 +43,35 @@ func TestSetImageTagKeepsTheEnvironment(t *testing.T) {
 	}
 	if got := os.Getenv("IMAGE_TAG"); got != "dev" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestCheckEnvFileAllowsOwnerOnly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkEnvFile(dir); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCheckEnvFileRefusesOthers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkEnvFile(dir); err == nil {
+		t.Error("got no error")
+	}
+}
+
+func TestCheckEnvFileAllowsMissing(t *testing.T) {
+	if err := checkEnvFile(t.TempDir()); err != nil {
+		t.Error(err)
 	}
 }
