@@ -10,8 +10,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -29,7 +31,7 @@ const usage = `Usage:
   taracompose <command> [args...] Run any other docker compose command, with each service's fingerprint.
 
 Run it in the project directory. It reads COMPOSE_FILE and .env like docker compose,
-and sets IMAGE_TAG to the checked-out commit unless the environment sets it.
+refuses a .env that others than its owner can access, and sets IMAGE_TAG to the checked-out commit unless the environment sets it.
 `
 
 func main() {
@@ -69,11 +71,30 @@ func open(ctx context.Context) (string, *types.Project, []string, error) {
 	if err != nil {
 		return "", nil, nil, err
 	}
+	if err := checkEnvFile(dir); err != nil {
+		return "", nil, nil, err
+	}
 	if err := setImageTag(dir); err != nil {
 		return "", nil, nil, err
 	}
 	project, files, err := loadProject(ctx, dir)
 	return dir, project, files, err
+}
+
+// checkEnvFile refuses a .env in dir that others than its owner can read or
+// write, like ssh refuses such a private key. A missing .env is fine.
+func checkEnvFile(dir string) error {
+	info, err := os.Stat(filepath.Join(dir, ".env"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf(".env has mode %04o, run chmod 600 .env", perm)
+	}
+	return nil
 }
 
 // setImageTag sets IMAGE_TAG to the commit checked out in dir, unless the
